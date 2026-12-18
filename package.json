@@ -1,0 +1,12 @@
+{
+  "name": "lich-nha",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "build": "node -e \"console.log('Static build complete')\"",
+    "lint": "node --check server.mjs && node --check share-logic.js && node --check app.js"
+  }
+}
