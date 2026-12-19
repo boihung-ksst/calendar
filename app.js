@@ -234,10 +234,12 @@
       } else {
         future.forEach(e => {
           const [y,m,d] = e.date.split('-');
+          const dayStr = String(parseInt(d, 10)).padStart(2, '0');
+          const monthStr = String(parseInt(m, 10)).padStart(2, '0');
           const shared = e._type === 'shared';
           const sourceLabel = shared ? `Chia sẻ 2 chiều · Từ ${escapeHtml(e._senderName || 'người thân')}` : 'Sự kiện của bạn';
           upList.innerHTML += `<article class="upcoming-row">
-            <div class="upcoming-date-col"><strong>${d}</strong><span>Thg ${parseInt(m, 10)}, ${y}</span></div>
+            <div class="upcoming-date-col"><strong>${dayStr}</strong><span>Thg ${monthStr}, ${y}</span></div>
             <div class="upcoming-info">
               <h3>${escapeHtml(e.title)}</h3>
               <div class="upcoming-meta"><span class="upcoming-source ${shared ? 'shared' : 'personal'}">${sourceLabel}</span></div>
