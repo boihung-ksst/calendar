@@ -110,6 +110,14 @@
           </div>
         </div>
 
+        <div class="calendar-jump-bar" role="region" aria-label="Chọn nhanh đến ngày mong muốn">
+          <div class="calendar-jump-field">
+            <label class="calendar-jump-label" for="calendar-jump-date">Đi tới</label>
+            <input type="date" id="calendar-jump-date" class="calendar-jump-input" min="1900-01-01" max="2100-12-31" aria-label="Chọn ngày muốn đến" />
+          </div>
+          <button id="btn-jump-today" type="button" class="calendar-today-btn">Hôm nay</button>
+        </div>
+
         <div class="weekdays-grid" aria-hidden="true">
           <div>T2</div><div>T3</div><div>T4</div><div>T5</div><div>T6</div><div class="weekend">T7</div><div class="weekend">CN</div>
         </div>
@@ -184,14 +192,12 @@
             <div class="share-code-row">
               <div class="share-code-copy">
                 <span>Mã chia sẻ của bạn</span>
-                <small>Gửi 4 chữ số này cho người thân</small>
               </div>
               <strong class="uid-display" id="user-uid-code">...</strong>
             </div>
 
             <div class="profile-actions">
-              <button class="ghost-btn" type="button" id="btn-copy-uid">Sao chép ID</button>
-              <button id="btn-logout" class="ghost-btn" type="button">Đăng xuất</button>
+              <button id="btn-logout" class="secondary-btn" type="button">Đăng xuất</button>
               <button id="btn-delete-user" class="ghost-btn danger" type="button">Xóa tài khoản</button>
             </div>
           </section>
@@ -200,23 +206,12 @@
             <div class="share-heading-row">
               <div>
                 <h3>Chia sẻ lịch 2 chiều</h3>
-                <p>Nhập mã ID 4 chữ số của người thân để cùng xem lịch của nhau.</p>
+                <p>Chọn một hoặc nhiều tài khoản từ danh sách để gửi lời mời xem lịch cùng nhau.</p>
               </div>
-              <button class="icon-btn small" type="button" id="btn-share-help" aria-label="Hướng dẫn nhập ID">?</button>
             </div>
 
-            <div class="share-input-row">
-              <div class="share-digit-entry" id="share-digit-entry">
-                <div class="share-digit-boxes" aria-hidden="true">
-                  <span class="share-digit-box">·</span><span class="share-digit-box">·</span><span class="share-digit-box">·</span><span class="share-digit-box">·</span>
-                </div>
-                <input class="share-digit-input" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" id="input-share-uid" autocomplete="one-time-code" aria-label="Nhập ID người nhận gồm 4 chữ số" oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0,4);" />
-              </div>
-              <span class="share-id-count">0/4</span>
-            </div>
-
+            <button id="btn-open-share-modal" class="primary-btn full-width" type="button">Chọn người chia sẻ</button>
             <p class="share-id-hint">Khi một bên chấp nhận, hai người sẽ tự động thấy sự kiện của nhau.</p>
-            <button id="btn-send-share" class="primary-btn full-width" type="button">Gửi lời mời chia sẻ</button>
 
             <div class="invites-section">
               <div class="invites-section-head">
@@ -288,6 +283,34 @@
         </div>
         <button type="submit" class="primary-btn full-width">Lưu sự kiện</button>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL CHỌN NGƯỜI CHIA SẺ -->
+  <div id="modal-share-picker" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="share-picker-title">
+    <div class="modal-sheet modal-sheet-picker">
+      <div class="sheet-header">
+        <div>
+          <h3 id="share-picker-title">Chọn người chia sẻ</h3>
+          <p class="sheet-subtitle">Tên tài khoản được che một phần để bảo vệ quyền riêng tư.</p>
+        </div>
+        <button type="button" class="icon-btn small close-modal" aria-label="Đóng">✕</button>
+      </div>
+
+      <div class="share-picker-search-wrap">
+        <label class="sr-only" for="share-picker-search">Tìm theo mã ID</label>
+        <input type="search" id="share-picker-search" placeholder="Tìm theo mã ID 4 chữ số..." autocomplete="off" />
+      </div>
+
+      <div id="share-picker-list" class="share-picker-list" role="group" aria-label="Danh sách tài khoản có thể chia sẻ"></div>
+
+      <div class="share-picker-footer">
+        <span id="share-selected-count" class="share-selected-count">Chưa chọn tài khoản nào</span>
+        <div class="share-picker-actions">
+          <button type="button" class="secondary-btn close-modal">Hủy</button>
+          <button type="button" id="btn-confirm-share" class="primary-btn" disabled>Chia sẻ</button>
+        </div>
+      </div>
     </div>
   </div>
 

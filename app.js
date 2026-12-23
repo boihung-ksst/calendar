@@ -9,7 +9,13 @@
       getPendingInvites,
       collectSharedEventsForDate,
       collectUpcomingSharedEvents,
-      hasSharedEventOnDate
+      hasSharedEventOnDate,
+      buildShareCandidates,
+      filterShareCandidates,
+      parseDateInputValue,
+      formatDateInputValue,
+      computeSwipeDragOffset,
+      resolveSwipeNavigation
     } from "./share-logic.js";
 
     const firebaseConfig = {
@@ -52,12 +58,29 @@
       document.getElementById('modal-confirm').classList.add('show');
     }
     const TAB_ORDER = ['tab-day', 'tab-calendar', 'tab-events', 'tab-account'];
-    function switchTab(tabId, directionHint = null) {
+    const TAB_ANIM_CLASSES = [
+      'tab-anim-forward',
+      'tab-anim-backward',
+      'tab-anim-swipe-forward',
+      'tab-anim-swipe-backward',
+      'is-dragging',
+      'is-snapping-back'
+    ];
+
+    function resetTabMotion(el) {
+      if (!el) return;
+      el.classList.remove(...TAB_ANIM_CLASSES);
+      el.style.transform = '';
+      el.style.opacity = '';
+    }
+
+    function switchTab(tabId, directionHint = null, viaSwipe = false) {
       const nextTab = document.getElementById(tabId);
       if (!nextTab || !TAB_ORDER.includes(tabId)) return;
       const currentTab = document.querySelector('.tab-content:not(.hidden)');
       const currentId = currentTab?.id || 'tab-day';
       if (currentId === tabId) {
+        resetTabMotion(currentTab);
         document.querySelectorAll('.nav-item').forEach(btn => {
           const active = btn.dataset.tab === tabId;
           btn.classList.toggle('active', active);
@@ -75,14 +98,18 @@
         if (active) btn.setAttribute('aria-current', 'page'); else btn.removeAttribute('aria-current');
       });
       if (currentTab) {
+        resetTabMotion(currentTab);
         currentTab.classList.add('hidden');
-        currentTab.classList.remove('tab-anim-forward', 'tab-anim-backward');
       }
-      nextTab.classList.remove('hidden', 'tab-anim-forward', 'tab-anim-backward');
+      resetTabMotion(nextTab);
+      nextTab.classList.remove('hidden');
       void nextTab.offsetWidth;
-      nextTab.classList.add(direction === 'backward' ? 'tab-anim-backward' : 'tab-anim-forward');
+      const animClass = viaSwipe
+        ? (direction === 'backward' ? 'tab-anim-swipe-backward' : 'tab-anim-swipe-forward')
+        : (direction === 'backward' ? 'tab-anim-backward' : 'tab-anim-forward');
+      nextTab.classList.add(animClass);
       nextTab.addEventListener('animationend', () => {
-        nextTab.classList.remove('tab-anim-forward', 'tab-anim-backward');
+        nextTab.classList.remove(animClass);
       }, { once: true });
     }
 
@@ -96,34 +123,123 @@
       });
     });
 
-    // Vuốt ngang trong vùng nội dung để chuyển qua lại giữa các tab.
+    // Vuốt ngang bám theo tay (finger-following) để chuyển tab mượt mà.
     (() => {
       const swipeArea = document.querySelector('.app-container');
       if (!swipeArea) return;
-      let touchStart = null;
+      let gesture = null;
+      let rafId = null;
+
+      function snapBack(tabEl) {
+        if (!tabEl) return;
+        tabEl.classList.remove('is-dragging');
+        tabEl.classList.add('is-snapping-back');
+        tabEl.style.transform = 'translate3d(0, 0, 0)';
+        tabEl.style.opacity = '1';
+        const clearSnap = () => {
+          tabEl.classList.remove('is-snapping-back');
+          tabEl.style.transform = '';
+          tabEl.style.opacity = '';
+        };
+        tabEl.addEventListener('transitionend', clearSnap, { once: true });
+        setTimeout(clearSnap, 280);
+      }
+
       swipeArea.addEventListener('touchstart', event => {
-        if (event.touches.length !== 1 || event.target.closest('input, textarea, select, button, a, [contenteditable="true"]')) {
-          touchStart = null;
+        if (
+          event.touches.length !== 1 ||
+          document.querySelector('.modal-backdrop.show') ||
+          event.target.closest('input, textarea, select, [contenteditable="true"]')
+        ) {
+          gesture = null;
           return;
         }
+        const activeTab = document.querySelector('.tab-content:not(.hidden)');
+        if (!activeTab) { gesture = null; return; }
+        const currentIndex = TAB_ORDER.indexOf(activeTab.id);
+        if (currentIndex < 0) { gesture = null; return; }
+
         const touch = event.touches[0];
-        touchStart = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+        gesture = {
+          startX: touch.clientX,
+          startY: touch.clientY,
+          lastX: touch.clientX,
+          lastY: touch.clientY,
+          startTime: Date.now(),
+          axis: null,
+          activeTab,
+          currentIndex
+        };
       }, { passive: true });
-      swipeArea.addEventListener('touchend', event => {
-        if (!touchStart || event.changedTouches.length !== 1 || document.querySelector('.modal-backdrop.show')) { touchStart = null; return; }
-        const touch = event.changedTouches[0];
-        const dx = touch.clientX - touchStart.x;
-        const dy = touch.clientY - touchStart.y;
-        const elapsed = Date.now() - touchStart.time;
-        touchStart = null;
-        if (Math.abs(dx) < 58 || Math.abs(dx) < Math.abs(dy) * 1.25 || elapsed > 900) return;
-        const visibleTab = document.querySelector('.tab-content:not(.hidden)');
-        const index = TAB_ORDER.indexOf(visibleTab?.id);
-        const nextIndex = dx < 0 ? index + 1 : index - 1;
-        if (index < 0 || nextIndex < 0 || nextIndex >= TAB_ORDER.length) return;
-        switchTab(TAB_ORDER[nextIndex], dx < 0 ? 'forward' : 'backward');
+
+      swipeArea.addEventListener('touchmove', event => {
+        if (!gesture || event.touches.length !== 1) return;
+        const touch = event.touches[0];
+        gesture.lastX = touch.clientX;
+        gesture.lastY = touch.clientY;
+        const dx = touch.clientX - gesture.startX;
+        const dy = touch.clientY - gesture.startY;
+
+        if (!gesture.axis) {
+          if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+          gesture.axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'x' : 'y';
+          if (gesture.axis === 'x') {
+            resetTabMotion(gesture.activeTab);
+            gesture.activeTab.classList.add('is-dragging');
+          }
+        }
+
+        if (gesture.axis !== 'x') return;
+
+        const offset = computeSwipeDragOffset(dx, gesture.currentIndex, TAB_ORDER.length, window.innerWidth);
+        const progress = Math.min(1, Math.abs(offset) / Math.max(window.innerWidth * 0.45, 160));
+        const targetTab = gesture.activeTab;
+
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (!gesture || gesture.activeTab !== targetTab) return;
+          targetTab.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
+          targetTab.style.opacity = String((1 - progress * 0.26).toFixed(3));
+        });
       }, { passive: true });
-      swipeArea.addEventListener('touchcancel', () => { touchStart = null; }, { passive: true });
+
+      function finishSwipe(cancelled = false) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (!gesture) return;
+        const g = gesture;
+        gesture = null;
+
+        if (g.axis !== 'x') return;
+
+        if (cancelled) {
+          snapBack(g.activeTab);
+          return;
+        }
+
+        const dx = g.lastX - g.startX;
+        const dy = g.lastY - g.startY;
+        const elapsedMs = Date.now() - g.startTime;
+        const result = resolveSwipeNavigation({
+          dx,
+          dy,
+          elapsedMs,
+          currentIndex: g.currentIndex,
+          tabCount: TAB_ORDER.length
+        });
+
+        if (result.shouldSwitch) {
+          switchTab(TAB_ORDER[result.nextIndex], result.direction, true);
+        } else {
+          snapBack(g.activeTab);
+        }
+      }
+
+      swipeArea.addEventListener('touchend', () => finishSwipe(false), { passive: true });
+      swipeArea.addEventListener('touchcancel', () => finishSwipe(true), { passive: true });
     })();
 
     function openEventForm() {
@@ -149,24 +265,28 @@
     themeToggle?.addEventListener('click', () => {
       applyTheme(!document.documentElement.classList.contains('dark-mode'));
     });
-    document.getElementById('btn-copy-uid')?.addEventListener('click', () => {
-      const code = document.getElementById('user-uid-code')?.textContent?.trim() || '';
-      if (!code || code === '...') return;
-      navigator.clipboard.writeText(code).then(() => showToast('Đã sao chép mã ID!')).catch(() => showToast('Không thể sao chép tự động.'));
-    });
-    document.getElementById('btn-share-help')?.addEventListener('click', () => showToast('Nhập ID 4 chữ số của người bạn muốn chia sẻ lịch.'));
     document.getElementById('btn-add-event-inline')?.addEventListener('click', openEventForm);
     document.getElementById('btn-add-event-from-list')?.addEventListener('click', openEventForm);
     
     const closeModal = (id) => {
       const el = document.getElementById(id);
-      if(el) el.classList.remove('show');
+      if (el) el.classList.remove('show');
     };
     document.querySelectorAll('.close-modal').forEach(b => {
       b.addEventListener('click', (e) => {
         const modal = e.target.closest('.modal-backdrop');
         if (modal) modal.classList.remove('show');
       });
+    });
+    document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) backdrop.classList.remove('show');
+      });
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.querySelectorAll('.modal-backdrop.show').forEach(modal => modal.classList.remove('show'));
+      }
     });
 
     // Câu trích dẫn dịu nhẹ được khai báo ở cuối phần script.
@@ -237,7 +357,7 @@
           const dayStr = String(parseInt(d, 10)).padStart(2, '0');
           const monthStr = String(parseInt(m, 10)).padStart(2, '0');
           const shared = e._type === 'shared';
-          const sourceLabel = shared ? `Chia sẻ 2 chiều · Từ ${escapeHtml(e._senderName || 'người thân')}` : 'Sự kiện của bạn';
+          const sourceLabel = shared ? `Từ ${escapeHtml(e._senderName || 'người thân')}` : 'Sự kiện của bạn';
           upList.innerHTML += `<article class="upcoming-row">
             <div class="upcoming-date-col"><strong>${dayStr}</strong><span>Thg ${monthStr}, ${y}</span></div>
             <div class="upcoming-info">
@@ -250,8 +370,26 @@
       }
     }
 
+    function syncCalendarJumpInput() {
+      const jumpInput = document.getElementById('calendar-jump-date');
+      if (jumpInput) {
+        jumpInput.value = formatDateInputValue(state.selected);
+      }
+      const todayBtn = document.getElementById('btn-jump-today');
+      if (todayBtn) {
+        const isOnToday =
+          state.viewMonth === state.today.getMonth() + 1 &&
+          state.viewYear === state.today.getFullYear() &&
+          state.selected.day === state.today.getDate() &&
+          state.selected.month === state.today.getMonth() + 1 &&
+          state.selected.year === state.today.getFullYear();
+        todayBtn.classList.toggle('is-away', !isOnToday);
+      }
+    }
+
     function renderCalendar() {
       document.getElementById('calendar-title').textContent = `Tháng ${state.viewMonth}, ${state.viewYear}`;
+      syncCalendarJumpInput();
       const grid = document.getElementById('calendar-days-grid'); grid.innerHTML = '';
       const fd = new Date(state.viewYear, state.viewMonth - 1, 1), so = (fd.getDay() + 6) % 7, dim = new Date(state.viewYear, state.viewMonth, 0).getDate(), pd = new Date(state.viewYear, state.viewMonth - 1, 0).getDate();
       for (let i = 0; i < 42; i++) {
@@ -261,9 +399,12 @@
         const lunar = solarToLunar(d, m, y), dk = `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`, hasH = HOLIDAYS[`${d}/${m}`] || HOLIDAYS[`lunar_${lunar.day}/${lunar.month}`];
         const hasP = Object.values(state.events).some(e => e.date === dk);
         const hasS = hasSharedEventOnDate(state.sharedEvents, state.invitesIn, state.invitesOut, dk);
+        const isTodayCell = d === state.today.getDate() && m === state.today.getMonth()+1 && y === state.today.getFullYear();
+        const isSelectedCell = d === state.selected.day && m === state.selected.month && y === state.selected.year;
         const cell = document.createElement('button');
         cell.type = 'button';
-        cell.className = `day-cell ${isO ? 'other-month' : ''} ${d === state.today.getDate() && m === state.today.getMonth()+1 && y === state.today.getFullYear() ? 'is-today' : ''} ${i%7>4?'weekend':''}`;
+        cell.dataset.date = dk;
+        cell.className = `day-cell ${isO ? 'other-month' : ''} ${isTodayCell ? 'is-today' : ''} ${isSelectedCell ? 'is-selected' : ''} ${i%7>4?'weekend':''}`;
         cell.setAttribute('aria-label', `Ngày ${d} tháng ${m} năm ${y}, âm lịch ${lunar.day}/${lunar.month}`);
         cell.innerHTML = `<span class="solar-num">${d}</span><span class="lunar-num ${hasH ? 'lunar-highlight' : ''}">${lunar.day === 1 || d === 1 ? lunar.day+'/'+lunar.month : lunar.day}</span><div class="cell-markers">${hasH ? '<div class="dot dot-holiday"></div>' : ''}${hasP ? '<div class="dot dot-personal"></div>' : ''}${hasS ? '<div class="dot dot-shared"></div>' : ''}</div>`;
         cell.onclick = () => { state.selected = { day: d, month: m, year: y }; state.viewMonth = m; state.viewYear = y; renderDayTab(); renderCalendar(); switchTab('tab-day'); };
@@ -271,11 +412,37 @@
       }
     }
 
-    // -- NÚT ĐIỀU HƯỚNG LỊCH (Bao gồm chuyển năm) --
+    // -- NÚT ĐIỀU HƯỚNG LỊCH (Bao gồm chuyển năm & chọn nhanh đến ngày) --
     document.getElementById('btn-prev-month').onclick = () => { state.viewMonth--; if(state.viewMonth<1){state.viewMonth=12;state.viewYear--;} renderCalendar(); };
     document.getElementById('btn-next-month').onclick = () => { state.viewMonth++; if(state.viewMonth>12){state.viewMonth=1;state.viewYear++;} renderCalendar(); };
     document.getElementById('btn-prev-year').onclick = () => { state.viewYear--; renderCalendar(); };
     document.getElementById('btn-next-year').onclick = () => { state.viewYear++; renderCalendar(); };
+
+    document.getElementById('calendar-jump-date')?.addEventListener('change', (e) => {
+      const parsed = parseDateInputValue(e.target.value || '');
+      if (!parsed) return;
+      state.selected = parsed;
+      state.viewMonth = parsed.month;
+      state.viewYear = parsed.year;
+      renderDayTab();
+      renderCalendar();
+      const lunar = solarToLunar(parsed.day, parsed.month, parsed.year);
+      showToast(`Đã đến ${String(parsed.day).padStart(2, '0')}/${String(parsed.month).padStart(2, '0')}/${parsed.year} (${lunar.day}/${lunar.month} ÂL)`);
+    });
+
+    document.getElementById('btn-jump-today')?.addEventListener('click', () => {
+      state.today = new Date();
+      state.selected = {
+        day: state.today.getDate(),
+        month: state.today.getMonth() + 1,
+        year: state.today.getFullYear()
+      };
+      state.viewMonth = state.selected.month;
+      state.viewYear = state.selected.year;
+      renderDayTab();
+      renderCalendar();
+      showToast('Đã quay về hôm nay!');
+    });
 
     // -- LOGIC HIỂN THỊ TÀI KHOẢN & CHE TÊN USER --
     function activateUserUI() {
@@ -626,10 +793,11 @@
 
       outgoing.forEach(inv => {
         has = true;
+        const idSuffix = inv.targetShareId ? ` <span class="invite-id-suffix">· ID ${escapeHtml(inv.targetShareId)}</span>` : '';
         list.innerHTML += `<div class="event-row">
           <div class="event-row-body">
             <span class="event-tag personal">Đã gửi · Chờ xác nhận</span>
-            <h4>${escapeHtml(inv.name)}</h4>
+            <h4>${escapeHtml(inv.name)}${idSuffix}</h4>
           </div>
           <div class="invite-actions">
             <button type="button" class="ghost-btn danger" onclick="cancelSentShare('${inv.peerId}')">Hủy lời mời</button>
@@ -642,68 +810,174 @@
       }
     }
 
-    const shareIdField = document.getElementById('input-share-uid');
-    const shareIdCount = document.querySelector('.share-id-count');
-    const shareDigitBoxes = [...document.querySelectorAll('.share-digit-box')];
-    const updateShareIdCount = () => {
-      const value = shareIdField.value.replace(/[^0-9]/g, '').slice(0, 4);
-      if (shareIdField.value !== value) shareIdField.value = value;
-      if (shareIdCount) shareIdCount.textContent = `${value.length}/4`;
-      shareDigitBoxes.forEach((box, index) => {
-        box.textContent = value[index] || '·';
-        box.classList.toggle('is-filled', Boolean(value[index]));
-        box.classList.toggle('is-current', index === Math.min(value.length, 3));
-      });
-    };
-    shareIdField.addEventListener('input', updateShareIdCount);
-    shareIdField.addEventListener('focus', updateShareIdCount);
-    updateShareIdCount();
+    const sharePickerModal = document.getElementById('modal-share-picker');
+    const sharePickerSearch = document.getElementById('share-picker-search');
+    const sharePickerList = document.getElementById('share-picker-list');
+    const shareSelectedCount = document.getElementById('share-selected-count');
+    const btnConfirmShare = document.getElementById('btn-confirm-share');
+    let sharePickerCandidates = [];
+    const selectedShareUids = new Set();
+    let isSubmittingShare = false;
 
-    document.getElementById('btn-send-share').onclick = async () => {
-      const shareIdInput = document.getElementById('input-share-uid').value.trim();
-      if (!state.user || !state.user.authUid) { showToast("Bạn cần tạo tài khoản trước khi gửi lịch."); switchTab('tab-account'); return; }
-      if(!/^\d{4}$/.test(shareIdInput) || shareIdInput === state.user.shareId) { showToast("ID cần đủ 4 chữ số và không phải ID của bạn."); return; }
-      
-      document.getElementById('input-share-uid').value = '';
-      updateShareIdCount();
-      
-      try {
-        const snap = await get(ref(db, `shareMappings/${shareIdInput}`));
-        if (!snap.exists()) {
-          showToast("Không tìm thấy người dùng!");
-          return;
-        }
-        const targetAuthUid = snap.val();
-        if (targetAuthUid === state.user.authUid) {
-          showToast("Không thể gửi lịch cho chính bạn.");
-          return;
-        }
-        if (isPeerAccepted(targetAuthUid, state.invitesIn, state.invitesOut)) {
-          showToast("Bạn và người này đã chia sẻ lịch 2 chiều rồi!");
-          return;
-        }
-        // Nếu người kia đã gửi lời mời trước cho mình thì chấp nhận luôn để kết nối 2 chiều ngay
-        if (state.invitesIn[targetAuthUid] && state.invitesIn[targetAuthUid].status === 'pending') {
-          await window.acceptShare(targetAuthUid);
-          return;
-        }
-
-        let targetUserName = "Người dùng ID " + shareIdInput;
-        try {
-          const targetNameSnap = await get(ref(db, `users/${targetAuthUid}/name`));
-          if (targetNameSnap.exists() && targetNameSnap.val()) {
-            targetUserName = targetNameSnap.val();
-          }
-        } catch (_) {}
-
-        await update(ref(db, `invites/${targetAuthUid}/${state.user.authUid}`), { senderName: state.user.name, status: 'pending' });
-        await update(ref(db, `invitesOut/${state.user.authUid}/${targetAuthUid}`), { targetName: targetUserName, targetShareId: shareIdInput, status: 'pending' });
-        showToast("Đã gửi lời mời chia sẻ 2 chiều!");
-      } catch(e) { 
-        showToast("Lỗi khi gửi."); 
-        console.error(e);
+    function updateSharePickerFooter() {
+      const count = selectedShareUids.size;
+      if (shareSelectedCount) {
+        shareSelectedCount.textContent = count === 0
+          ? 'Chưa chọn tài khoản nào'
+          : `Đã chọn ${count} tài khoản`;
       }
-    };
+      if (btnConfirmShare) {
+        btnConfirmShare.disabled = count === 0 || isSubmittingShare;
+        btnConfirmShare.textContent = isSubmittingShare
+          ? 'Đang chia sẻ...'
+          : (count > 0 ? `Chia sẻ (${count})` : 'Chia sẻ');
+      }
+    }
+
+    function renderSharePickerList() {
+      if (!sharePickerList) return;
+      const query = sharePickerSearch?.value || '';
+      const visible = filterShareCandidates(sharePickerCandidates, query);
+
+      if (visible.length === 0) {
+        const msg = sharePickerCandidates.length === 0
+          ? 'Hiện chưa có tài khoản nào khác để chia sẻ.'
+          : 'Không tìm thấy tài khoản phù hợp với mã ID vừa nhập.';
+        sharePickerList.innerHTML = `<div class="share-picker-empty">${msg}</div>`;
+        return;
+      }
+
+      const statusTextMap = {
+        accepted: { text: 'Đang chia sẻ', cls: 'is-accepted' },
+        outgoing_pending: { text: 'Đã gửi lời mời', cls: 'is-outgoing' },
+        incoming_pending: { text: 'Đã gửi cho bạn', cls: 'is-incoming' }
+      };
+
+      sharePickerList.innerHTML = visible.map(item => {
+        const isChecked = item.selectable && selectedShareUids.has(item.uid);
+        const statusInfo = statusTextMap[item.status] || null;
+        return `<label class="share-picker-item${item.selectable ? '' : ' is-disabled'}${isChecked ? ' is-selected' : ''}">
+          <input type="checkbox" class="share-picker-checkbox" data-uid="${escapeHtml(item.uid)}" ${isChecked ? 'checked' : ''} ${item.selectable ? '' : 'disabled'} />
+          <span class="share-picker-info">
+            <span class="share-picker-name">${escapeHtml(item.maskedName)}</span>
+            <span class="share-picker-id">ID ${escapeHtml(item.shareId)}</span>
+          </span>
+          ${statusInfo ? `<span class="share-picker-status ${statusInfo.cls}">${statusInfo.text}</span>` : ''}
+        </label>`;
+      }).join('');
+    }
+
+    async function openSharePickerModal() {
+      if (!state.user || !state.user.authUid) {
+        showToast('Bạn cần tạo tài khoản trước khi chia sẻ lịch.');
+        switchTab('tab-account');
+        return;
+      }
+
+      selectedShareUids.clear();
+      sharePickerCandidates = [];
+      isSubmittingShare = false;
+      if (sharePickerSearch) sharePickerSearch.value = '';
+      if (sharePickerList) {
+        sharePickerList.innerHTML = '<div class="share-picker-empty">Đang tải danh sách tài khoản...</div>';
+      }
+      updateSharePickerFooter();
+      sharePickerModal?.classList.add('show');
+
+      try {
+        const snap = await get(ref(db, 'users'));
+        const allUsers = snap.exists() ? snap.val() : {};
+        sharePickerCandidates = buildShareCandidates(allUsers, state.user.authUid, state.invitesIn, state.invitesOut);
+        renderSharePickerList();
+        updateSharePickerFooter();
+      } catch (err) {
+        console.error(err);
+        if (sharePickerList) {
+          sharePickerList.innerHTML = '<div class="share-picker-empty">Không thể tải danh sách tài khoản. Vui lòng thử lại.</div>';
+        }
+        showToast('Lỗi tải danh sách tài khoản!');
+      }
+    }
+
+    document.getElementById('btn-open-share-modal')?.addEventListener('click', openSharePickerModal);
+
+    sharePickerSearch?.addEventListener('input', () => {
+      renderSharePickerList();
+    });
+
+    sharePickerList?.addEventListener('change', (e) => {
+      const checkbox = e.target.closest('.share-picker-checkbox');
+      if (!checkbox || checkbox.disabled) return;
+      const uid = checkbox.dataset.uid;
+      if (!uid) return;
+      if (checkbox.checked) {
+        selectedShareUids.add(uid);
+      } else {
+        selectedShareUids.delete(uid);
+      }
+      checkbox.closest('.share-picker-item')?.classList.toggle('is-selected', checkbox.checked);
+      updateSharePickerFooter();
+    });
+
+    btnConfirmShare?.addEventListener('click', async () => {
+      if (!state.user || !state.user.authUid || selectedShareUids.size === 0 || isSubmittingShare) return;
+
+      isSubmittingShare = true;
+      updateSharePickerFooter();
+
+      const candidateMap = new Map(sharePickerCandidates.map(item => [item.uid, item]));
+      const chosenUids = [...selectedShareUids];
+      let sentCount = 0;
+      let acceptedCount = 0;
+
+      try {
+        for (const targetUid of chosenUids) {
+          const candidate = candidateMap.get(targetUid);
+          if (!candidate || !candidate.selectable) continue;
+          if (targetUid === state.user.authUid) continue;
+          if (isPeerAccepted(targetUid, state.invitesIn, state.invitesOut)) continue;
+
+          if (state.invitesIn[targetUid]?.status === 'pending') {
+            await update(ref(db, `invites/${state.user.authUid}/${targetUid}`), { status: 'accepted' });
+            await update(ref(db, `invitesOut/${targetUid}/${state.user.authUid}`), {
+              status: 'accepted',
+              targetName: state.user.name
+            }).catch(() => {});
+            acceptedCount++;
+          } else {
+            await update(ref(db, `invites/${targetUid}/${state.user.authUid}`), {
+              senderName: state.user.name,
+              status: 'pending'
+            });
+            await update(ref(db, `invitesOut/${state.user.authUid}/${targetUid}`), {
+              targetName: candidate.maskedName,
+              targetShareId: candidate.shareId,
+              status: 'pending'
+            });
+            sentCount++;
+          }
+        }
+
+        selectedShareUids.clear();
+        closeModal('modal-share-picker');
+
+        if (sentCount > 0 && acceptedCount > 0) {
+          showToast(`Đã gửi ${sentCount} lời mời và kết nối ${acceptedCount} tài khoản!`);
+        } else if (acceptedCount > 0) {
+          showToast(`Đã kết nối chia sẻ 2 chiều với ${acceptedCount} tài khoản!`);
+        } else if (sentCount > 0) {
+          showToast(`Đã gửi lời mời chia sẻ tới ${sentCount} tài khoản!`);
+        } else {
+          showToast('Không có lời mời mới nào được gửi.');
+        }
+      } catch (err) {
+        console.error(err);
+        showToast('Lỗi khi gửi lời mời chia sẻ.');
+      } finally {
+        isSubmittingShare = false;
+        updateSharePickerFooter();
+      }
+    });
 
     window.acceptShare = async (senderAuthId) => { 
       await update(ref(db, `invites/${state.user.authUid}/${senderAuthId}`), { status: 'accepted' }); 
