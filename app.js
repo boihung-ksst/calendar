@@ -123,10 +123,8 @@
       });
     });
 
-    // Vuốt ngang bám theo tay (finger-following) để chuyển tab mượt mà.
+    // Vuốt ngang bám theo tay (finger-following) trên toàn bộ vùng màn hình, kể cả khoảng trống dưới nội dung.
     (() => {
-      const swipeArea = document.querySelector('.app-container');
-      if (!swipeArea) return;
       let gesture = null;
       let rafId = null;
 
@@ -145,11 +143,12 @@
         setTimeout(clearSnap, 280);
       }
 
-      swipeArea.addEventListener('touchstart', event => {
+      document.addEventListener('touchstart', event => {
+        const targetEl = event.target instanceof Element ? event.target : null;
         if (
           event.touches.length !== 1 ||
           document.querySelector('.modal-backdrop.show') ||
-          event.target.closest('input, textarea, select, [contenteditable="true"]')
+          targetEl?.closest('.app-topbar, .bottom-nav-container, .modal-backdrop, input, textarea, select, [contenteditable="true"]')
         ) {
           gesture = null;
           return;
@@ -172,7 +171,7 @@
         };
       }, { passive: true });
 
-      swipeArea.addEventListener('touchmove', event => {
+      document.addEventListener('touchmove', event => {
         if (!gesture || event.touches.length !== 1) return;
         const touch = event.touches[0];
         gesture.lastX = touch.clientX;
@@ -238,8 +237,8 @@
         }
       }
 
-      swipeArea.addEventListener('touchend', () => finishSwipe(false), { passive: true });
-      swipeArea.addEventListener('touchcancel', () => finishSwipe(true), { passive: true });
+      document.addEventListener('touchend', () => finishSwipe(false), { passive: true });
+      document.addEventListener('touchcancel', () => finishSwipe(true), { passive: true });
     })();
 
     function openEventForm() {

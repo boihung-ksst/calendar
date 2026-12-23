@@ -64,9 +64,12 @@ body {
   background: var(--bg);
   color: var(--text);
   min-height: 100vh;
+  min-height: 100dvh;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  touch-action: pan-y;
+  overflow-x: clip;
 }
 
 html.dark-mode body {
@@ -211,6 +214,7 @@ html.dark-mode .theme-toggle .theme-icon-sun {
 /* Main container */
 .app-container {
   max-width: 1040px;
+  min-height: calc(100dvh - 134px);
   margin: 0 auto;
   padding: 20px 16px 28px;
   overflow-x: clip;
